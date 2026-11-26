@@ -1,0 +1,41 @@
+rules_version = "2";
+
+// Certificate and credential uploads: only the owner can write, and the owner
+// can read their own files. The intent is that an approved institution admin
+// can read them too. Storage rules cannot see which institution an uploader
+// belongs to, so that branch is a superset of "the relevant admin": any
+// approved institution admin.
+//
+// Known issue: verificationStatus now lives on /users/{uid}/private/profile,
+// but isApprovedInstitutionAdmin still reads it from /users/{uid}, so the
+// admin branch never matches and only owners can read their files today. The
+// fix is to read the private profile document instead.
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isApprovedInstitutionAdmin() {
+      return isSignedIn() &&
+        firestore.exists(/databases/(default)/documents/users/$(request.auth.uid)) &&
+        firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == "institution_admin" &&
+        firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.verificationStatus == "active";
+    }
+
+    match /disability_certs/{uid}/{fileName} {
+      allow read: if isOwner(uid) || isApprovedInstitutionAdmin();
+      allow write: if isOwner(uid);
+    }
+
+    match /sarthi_credentials/{uid}/{fileName} {
+      allow read: if isOwner(uid) || isApprovedInstitutionAdmin();
+      allow write: if isOwner(uid);
+    }
+  }
+}

@@ -1,0 +1,139 @@
+rules_version = "2";
+
+// Posture: every SarthiRequest state transition (publishing a request,
+// expressing interest, picking a Sarthi, cancelling, expiry) runs in Cloud
+// Functions using the Admin SDK, which bypasses these rules entirely. Open
+// requests are not readable by clients at all: the Sarthi board is served by
+// the getOpenRequests callable, so a requester's identity is never exposed to
+// every Sarthi. Clients therefore get read access to their own requests and no
+// write access to /requests. This is the trade-off that keeps the rules simple
+// (see the note in lib/matching/matching_engine.dart).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    // Requester or any picked Sarthi. selectedProviderIds is read with a default
+    // so a document without that field is denied cleanly instead of erroring.
+    function isRequestParticipant(requestId) {
+      let r = get(/databases/$(database)/documents/requests/$(requestId)).data;
+      return r.requesterId == request.auth.uid ||
+        request.auth.uid in r.get("selectedProviderIds", []);
+    }
+
+    // --- /users/{uid} ---
+    // This document holds only displayName and role, the two fields that genuinely
+    // need broad read access: Meet Your Sarthi and the Sarthi-side thread screen
+    // both read the other party's name, and rules cannot run an arbitrary "do we
+    // share a request" query. Everything sensitive (institutionId, fcmToken,
+    // phone, verificationStatus) lives in /users/{uid}/private/profile below,
+    // which only the owner can read.
+    // There is no client-side update or delete on this public document: role is
+    // only ever changed by an Admin SDK process, never by the user.
+    match /users/{uid} {
+      allow read: if isSignedIn();
+      allow create: if isOwner(uid);
+      allow update, delete: if false;
+
+      // --- /users/{uid}/private/profile ---
+      // institutionId, fcmToken, phone, verificationStatus. Readable by the owner
+      // only; Cloud Functions read it through the Admin SDK, which bypasses rules
+      // (see functions/src/push.ts and cancellation.ts). The owner can update their
+      // own fcmToken, institutionId and phone freely, but not verificationStatus:
+      // the update rule requires it to stay unchanged, so a pending institution
+      // admin cannot rewrite their way past the super admin approval gate. Create is
+      // not restricted by that check because AuthService.signUp sets the initial
+      // value itself. The property being protected is tampering after creation.
+      match /private/profile {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid);
+        allow update: if isOwner(uid) &&
+          request.resource.data.verificationStatus == resource.data.verificationStatus;
+        allow delete: if false;
+      }
+    }
+
+    // --- /providers/{id} ---
+    // Meet Your Sarthi needs to read the matched provider's bio, so read is open
+    // to any signed-in user, the same trade-off as /users above. A Sarthi can
+    // still only create and update their own profile document.
+    match /providers/{id} {
+      allow read: if isSignedIn();
+      // A new profile cannot arrive pre-verified: the verification fields are
+      // Cloud-Function-only from the moment the document exists, not just from the
+      // first update.
+      allow create: if isOwner(id)
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.verificationTier == "unverified"
+        && request.resource.data.get("verifiedInstitutionName", null) == null
+        && request.resource.data.get("verifiedSkillTiers", []) == [];
+      // verificationTier, verifiedInstitutionName and createdAt are
+      // Cloud-Function-only from here on. verifySarthi and verifyIndependentSarthi
+      // write the first two. The client writes createdAt at signup, but it must stay
+      // frozen once set because the verification gate trusts it. Without this, the
+      // owner could self-verify by editing the field directly and bypass the admin
+      // action. Admin SDK writes (the Cloud Functions above) bypass this rule as
+      // always.
+      allow update: if isOwner(id)
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.verificationTier == resource.data.verificationTier
+        && request.resource.data.verifiedInstitutionName == resource.data.verifiedInstitutionName
+        && request.resource.data.get("verifiedSkillTiers", []) == resource.data.get("verifiedSkillTiers", [])
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if false;
+    }
+
+    // --- /requests/{id} ---
+    // Read-only for clients, and only for the people on the request: the requester
+    // (who may be an institution admin) and any Sarthi picked for it. A Sarthi who
+    // has only expressed interest cannot read the document; they see the
+    // sanitized board entry from getOpenRequests instead. All writes go through
+    // Cloud Functions.
+    match /requests/{requestId} {
+      allow read: if isSignedIn() && (
+        resource.data.requesterId == request.auth.uid ||
+        request.auth.uid in resource.data.get("selectedProviderIds", [])
+      );
+      allow write: if false;
+
+      // --- /requests/{requestId}/messages/{messageId} ---
+      // The request's thread: one-to-one for an individual request, a group thread
+      // when several Sarthis are picked. Only participants may read or post.
+      // Messages are immutable once sent (no update or delete), and the sender
+      // field must match the caller so nobody can post as someone else.
+      match /messages/{messageId} {
+        allow read: if isSignedIn() && isRequestParticipant(requestId);
+        allow create: if isSignedIn() &&
+          request.resource.data.senderId == request.auth.uid &&
+          isRequestParticipant(requestId);
+        allow update, delete: if false;
+      }
+    }
+
+    // --- /institutions/{id} ---
+    // Readable by any signed-in user, for the optional institution picker at
+    // signup and for showing institution names elsewhere. Institution documents
+    // are created only by respondToInstitutionAdminSignup (Admin SDK) when a
+    // super admin approves a pending institution admin, never client-side, hence
+    // `allow write: if false`. An institution seeded by hand works the same way;
+    // nothing distinguishes it.
+    match /institutions/{id} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
+    // --- /escalations/{id} ---
+    // Written by cancelConfirmedRequest and read by getEscalations, both through
+    // the Admin SDK, which bypasses these rules. No client reads or writes this
+    // collection directly, by design, in line with the rest of the admin surface.
+    match /escalations/{id} {
+      allow read, write: if false;
+    }
+  }
+}

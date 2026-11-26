@@ -1,0 +1,86 @@
+name: ashray
+description: >
+  A centralized accessibility services platform matching disabled students
+  and exam candidates with verified interpreters, scribes, notetakers, and
+  equipment custodians.
+publish_to: "none"
+version: 0.1.0+1
+
+environment:
+  sdk: ">=3.3.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # State management
+  flutter_riverpod: ^2.5.1
+
+  # Firebase
+  firebase_core: ^3.1.0
+  firebase_auth: ^5.1.0
+  cloud_firestore: ^5.0.1
+  firebase_storage: ^12.0.1
+  cloud_functions: ^5.0.1
+  firebase_messaging: ^15.0.1
+
+  # Voice-first interaction
+  speech_to_text: ^7.0.0
+  flutter_tts: ^4.0.2
+
+  # Field extraction (rule-based, used by the pure-Dart module too)
+  intl: ^0.19.0
+
+  # Icons / illustration (simple stick-figure style, no emoji)
+  flutter_svg: ^2.0.10+1
+
+  # Cert / credential file picking for Storage uploads
+  file_picker: ^13.4.1
+
+  # Audible foreground push for match confirmations and new messages. FCM alone
+  # shows system-tray notifications only when the app is in the background or
+  # terminated; flutter_local_notifications makes a foreground push audible too.
+  flutter_local_notifications: ^23.0.4
+
+  # Launches the tel: dial intent for the unmet-request helpline button.
+  url_launcher: ^6.3.0
+
+  cupertino_icons: ^1.0.6
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+  mockito: ^5.4.4
+  build_runner: ^2.4.11
+  # Pure-Dart test runner for test/matching_engine_test.dart. That file imports
+  # package:test rather than package:flutter_test, so it has no Flutter
+  # dependency and runs with `dart test`.
+  test: ^1.25.7
+
+flutter:
+  uses-material-design: true
+  # assets:
+  #   - assets/illustrations/
+  #   - assets/fonts/
+
+  # Baloo 2 (display) and Inter (body/UI) are loaded as local fonts so the
+  # app never depends on a network fetch at runtime. Drop the .ttf files
+  # into assets/fonts/ and uncomment below (see README "Fonts").
+  # fonts:
+  #   - family: Baloo2
+  #     fonts:
+  #       - asset: assets/fonts/Baloo2-Regular.ttf
+  #       - asset: assets/fonts/Baloo2-Medium.ttf
+  #         weight: 500
+  #       - asset: assets/fonts/Baloo2-SemiBold.ttf
+  #         weight: 600
+  #       - asset: assets/fonts/Baloo2-Bold.ttf
+  #         weight: 700
+  #   - family: Inter
+  #     fonts:
+  #       - asset: assets/fonts/Inter-Regular.ttf
+  #       - asset: assets/fonts/Inter-Medium.ttf
+  #         weight: 500
+  #       - asset: assets/fonts/Inter-SemiBold.ttf
+  #         weight: 600
